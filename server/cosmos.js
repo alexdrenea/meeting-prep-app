@@ -5,37 +5,29 @@ let cosmosClient = null;
 let cosmosContainer = null;
 let cosmosAvailable = false;
 
-// Read config lazily so .env has time to load
+// Read config lazily so .env file has time to load
 function getCosmosConfig() {
   return {
     endpoint: process.env.COSMOS_ENDPOINT || 'https://amp-tracker-ad-cosmos.documents.azure.com:443/',
-    key: process.env.COSMOS_KEY || '',
     database: process.env.COSMOS_DATABASE || 'core',
     container: process.env.COSMOS_CONTAINER || 'meeting-insights',
   };
 }
 
 async function initCosmos() {
-  const { endpoint, key, database, container } = getCosmosConfig();
+  const { endpoint, database, container } = getCosmosConfig();
   if (!endpoint) {
     console.log('Cosmos DB: No endpoint configured, using in-memory storage');
     return false;
   }
   try {
     const { CosmosClient } = await import('@azure/cosmos');
-
-    if (key) {
-      cosmosClient = new CosmosClient({ endpoint, key });
-    } else {
-      // DefaultAzureCredential (managed identity / az cli)
-      const { DefaultAzureCredential } = await import('@azure/identity');
-      const credential = new DefaultAzureCredential();
-      cosmosClient = new CosmosClient({ endpoint, aadCredentials: credential });
-    }
+    const { DefaultAzureCredential } = await import('@azure/identity');
+    const credential = new DefaultAzureCredential();
+    cosmosClient = new CosmosClient({ endpoint, aadCredentials: credential });
 
     const db = cosmosClient.database(database);
     const cont = db.container(container);
-    // Verify connectivity
     await cont.read();
     cosmosContainer = cont;
     cosmosAvailable = true;
@@ -122,10 +114,44 @@ async function getPartnersFromCosmos(nameFilter) {
   }
 }
 
+// Get interactions for a calendar month
+async function getCalendarInteractions(year, month) {
+  if (!cosmosAvailable) return null;
+  try {
+    const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
+    const endMonth = month === 12 ? 1 : month + 1;
+    const endYear = month === 12 ? year + 1 : year;
+    const endDate = `${endYear}-${String(endMonth).padStart(2, '0')}-01`;
+    const query = {
+      query: 'SELECT * FROM c WHERE c.label = "PartnerInteraction" AND c.Date >= @start AND c.Date < @end ORDER BY c.Date ASC',
+      parameters: [
+        { name: '@start', value: startDate },
+        { name: '@end', value: endDate },
+      ],
+    };
+    const { resources } = await cosmosContainer.items.query(query, { enableCrossPartitionQuery: true }).fetchAll();
+    return resources.map(r => ({
+      id: r.id,
+      partnerId: r.partnerId,
+      partnerName: r.Name || '',
+      type: r.Type || 'meeting',
+      date: r.Date,
+      notes: r.Notes || '',
+      actionItems: Array.isArray(r.FollowUps) ? r.FollowUps : (r.FollowUps ? [{ id: r.id, text: String(r.FollowUps), status: 'open' }] : []),
+      topic: r.Topic || '',
+      user: r.User || '',
+    }));
+  } catch (err) {
+    console.error('Cosmos calendar query error:', err.message);
+    return null;
+  }
+}
+
 export {
   initCosmos,
   cosmosAvailable,
   getInteractionsFromCosmos,
   saveInteractionToCosmos,
   getPartnersFromCosmos,
+  getCalendarInteractions,
 };

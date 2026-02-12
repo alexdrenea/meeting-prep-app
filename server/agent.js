@@ -25,7 +25,6 @@ function getConfig() {
   return {
     endpoint: process.env.AZURE_OPENAI_ENDPOINT,
     deployment: process.env.AZURE_OPENAI_DEPLOYMENT || 'gpt-4o',
-    apiKey: process.env.AZURE_OPENAI_KEY,
     apiVersion: process.env.AZURE_OPENAI_API_VERSION || '2025-01-01-preview',
     pmxBase: process.env.PMX_BASE_URL || 'https://amp-tracker-ad-apim.azure-api.net/pmx',
     pmxKey: process.env.PMX_SUBSCRIPTION_KEY || '',
@@ -219,7 +218,7 @@ export async function runAgent(messages, onChunk) {
     throw new Error('Azure OpenAI not configured');
   }
 
-  const { endpoint, deployment, apiKey, apiVersion } = getConfig();
+  const { endpoint, deployment, apiVersion } = getConfig();
   const url = `${endpoint}/openai/deployments/${deployment}/chat/completions?api-version=${apiVersion}`;
 
   // Build full message history with system prompt
@@ -241,15 +240,13 @@ export async function runAgent(messages, onChunk) {
       stream: true,
     };
 
-    // Use Azure AD token if key auth is unavailable
-    const headers = { 'Content-Type': 'application/json' };
-    if (apiKey) {
-      headers['api-key'] = apiKey;
-    } else {
-      const token = await getAzureToken();
-      if (!token) throw new Error('Failed to get Azure AD token');
-      headers['Authorization'] = `Bearer ${token}`;
-    }
+    // Always use Azure AD token via DefaultAzureCredential
+    const token = await getAzureToken();
+    if (!token) throw new Error('Failed to get Azure AD token');
+    const headers = {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${token}`,
+    };
 
     const response = await fetch(url, {
       method: 'POST',

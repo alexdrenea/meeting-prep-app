@@ -1,0 +1,8 @@
+---
+import Layout from '../layouts/Layout.astro';
+import CalendarView from '../components/CalendarView';
+---
+
+<Layout title="Calendar" fullWidth={true}>
+  <CalendarView client:load />
+</Layout>
