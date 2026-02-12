@@ -147,6 +147,84 @@ async function getCalendarInteractions(year, month) {
   }
 }
 
+// Save a cached meeting from WorkIQ/M365
+async function saveMeetingToCosmos(meeting) {
+  if (!cosmosAvailable) return null;
+  try {
+    const doc = {
+      id: meeting.id || crypto.randomUUID(),
+      partnerId: meeting.partnerId || 'unknown',
+      label: 'Meeting',
+      Title: meeting.title,
+      Date: meeting.date,
+      Time: meeting.time || '',
+      EndTime: meeting.endTime || '',
+      Organizer: meeting.organizer || '',
+      Attendees: meeting.attendees || [],
+      Source: 'workiq',
+      EventId: meeting.eventId || '',
+      HasTranscript: meeting.hasTranscript || false,
+      TranscriptSummary: meeting.transcriptSummary || '',
+      PartnerName: meeting.partnerName || '',
+    };
+    const { resource } = await cosmosContainer.items.upsert(doc);
+    return resource;
+  } catch (err) {
+    console.error('Cosmos save meeting error:', err.message);
+    return null;
+  }
+}
+
+// Save multiple meetings at once
+async function saveMeetingsToCosmos(meetings) {
+  if (!cosmosAvailable) return [];
+  const saved = [];
+  for (const m of meetings) {
+    const result = await saveMeetingToCosmos(m);
+    if (result) saved.push(result);
+  }
+  return saved;
+}
+
+// Get cached meetings for a calendar month
+async function getMeetingsFromCosmos(year, month) {
+  if (!cosmosAvailable) return null;
+  try {
+    const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
+    const endMonth = month === 12 ? 1 : month + 1;
+    const endYear = month === 12 ? year + 1 : year;
+    const endDate = `${endYear}-${String(endMonth).padStart(2, '0')}-01`;
+    const query = {
+      query: 'SELECT * FROM c WHERE c.label = "Meeting" AND c.Date >= @start AND c.Date < @end ORDER BY c.Date ASC',
+      parameters: [
+        { name: '@start', value: startDate },
+        { name: '@end', value: endDate },
+      ],
+    };
+    const { resources } = await cosmosContainer.items.query(query, { enableCrossPartitionQuery: true }).fetchAll();
+    return resources;
+  } catch (err) {
+    console.error('Cosmos meetings query error:', err.message);
+    return null;
+  }
+}
+
+// Get cached meetings by partner
+async function getMeetingsByPartner(partnerName) {
+  if (!cosmosAvailable) return null;
+  try {
+    const query = {
+      query: 'SELECT * FROM c WHERE c.label = "Meeting" AND CONTAINS(LOWER(c.Title), LOWER(@name)) ORDER BY c.Date DESC',
+      parameters: [{ name: '@name', value: partnerName }],
+    };
+    const { resources } = await cosmosContainer.items.query(query, { enableCrossPartitionQuery: true }).fetchAll();
+    return resources;
+  } catch (err) {
+    console.error('Cosmos partner meetings query error:', err.message);
+    return null;
+  }
+}
+
 export {
   initCosmos,
   cosmosAvailable,
@@ -154,4 +232,8 @@ export {
   saveInteractionToCosmos,
   getPartnersFromCosmos,
   getCalendarInteractions,
+  saveMeetingToCosmos,
+  saveMeetingsToCosmos,
+  getMeetingsFromCosmos,
+  getMeetingsByPartner,
 };

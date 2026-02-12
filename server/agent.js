@@ -1,5 +1,6 @@
 // Agent engine: Azure OpenAI with tool calling for partner/meeting data
-import { getInteractionsFromCosmos, saveInteractionToCosmos, getPartnersFromCosmos, cosmosAvailable } from './cosmos.js';
+import { getInteractionsFromCosmos, saveInteractionToCosmos, getPartnersFromCosmos, cosmosAvailable, saveMeetingsToCosmos, getMeetingsFromCosmos, getMeetingsByPartner } from './cosmos.js';
+import { askWorkIQ, workiqAvailable } from './workiq.js';
 
 // Cached token for Azure AD auth
 let cachedToken = null;
@@ -137,6 +138,98 @@ const TOOLS = [
       parameters: { type: 'object', properties: {} },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'get_m365_context',
+      description: 'Query Microsoft 365 via WorkIQ for meetings, emails, Teams messages, documents, and people information. Use this to find calendar events, meeting transcripts, email threads, shared documents, and Teams conversations about a partner or topic. Great for meeting prep and getting recent context.',
+      parameters: {
+        type: 'object',
+        properties: {
+          question: { type: 'string', description: 'Natural language question about M365 data. Examples: "List my meetings with OpenText in the last 2 months", "What emails about Avanade were sent this week?", "Get transcript summary from my Jan 8 meeting with OpenText"' },
+        },
+        required: ['question'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'save_meetings_to_cache',
+      description: 'Save a list of meetings to the local cache (Cosmos DB) so they appear on the calendar. Call this after retrieving meetings from M365 to cache them for future use. Each meeting needs at minimum: title, date, and partnerName.',
+      parameters: {
+        type: 'object',
+        properties: {
+          meetings: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: 'Meeting title' },
+                date: { type: 'string', description: 'Meeting date in YYYY-MM-DD format' },
+                time: { type: 'string', description: 'Start time (e.g. 10:00 AM)' },
+                endTime: { type: 'string', description: 'End time' },
+                organizer: { type: 'string', description: 'Meeting organizer' },
+                attendees: { type: 'array', items: { type: 'string' }, description: 'List of attendee names' },
+                partnerName: { type: 'string', description: 'Partner/company name' },
+                partnerId: { type: 'string', description: 'Partner ID if known' },
+                hasTranscript: { type: 'boolean', description: 'Whether transcript is available' },
+              },
+              required: ['title', 'date'],
+            },
+            description: 'Array of meetings to save',
+          },
+        },
+        required: ['meetings'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_notes_from_transcript',
+      description: 'Create structured meeting notes from a transcript summary. Extracts key discussion points, decisions, and action items and saves as a PartnerInteraction in Cosmos DB. Use after getting a transcript from M365.',
+      parameters: {
+        type: 'object',
+        properties: {
+          partnerId: { type: 'string', description: 'Partner ID' },
+          partnerName: { type: 'string', description: 'Partner name' },
+          meetingTitle: { type: 'string', description: 'Original meeting title' },
+          meetingDate: { type: 'string', description: 'Meeting date (YYYY-MM-DD)' },
+          summary: { type: 'string', description: 'Structured summary of the meeting (key topics, decisions, outcomes)' },
+          actionItems: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                text: { type: 'string' },
+                assignee: { type: 'string' },
+                dueDate: { type: 'string' },
+              },
+            },
+            description: 'Action items extracted from transcript',
+          },
+          attendees: { type: 'array', items: { type: 'string' }, description: 'Meeting attendees' },
+        },
+        required: ['partnerId', 'partnerName', 'meetingTitle', 'meetingDate', 'summary'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_cached_meetings',
+      description: 'Get previously cached meetings from the local database. Use this first before querying M365 to check if meetings are already saved. Can filter by month or partner name.',
+      parameters: {
+        type: 'object',
+        properties: {
+          year: { type: 'number', description: 'Year (e.g. 2026)' },
+          month: { type: 'number', description: 'Month (1-12)' },
+          partnerName: { type: 'string', description: 'Filter by partner name (optional, alternative to year/month)' },
+        },
+      },
+    },
+  },
 ];
 
 // Tool execution
@@ -190,6 +283,67 @@ async function executeTool(name, args) {
       }));
       return JSON.stringify(summary, null, 2);
     }
+    case 'get_m365_context': {
+      if (!workiqAvailable()) return JSON.stringify({ error: 'WorkIQ not connected. M365 data unavailable.' });
+      try {
+        const result = await askWorkIQ(args.question);
+        return result;
+      } catch (err) {
+        return JSON.stringify({ error: `WorkIQ error: ${err.message}` });
+      }
+    }
+    case 'save_meetings_to_cache': {
+      const meetings = args.meetings || [];
+      if (meetings.length === 0) return JSON.stringify({ error: 'No meetings provided' });
+      const toSave = meetings.map(m => ({
+        id: `mtg-${m.date}-${m.title.replace(/[^a-zA-Z0-9]/g, '').substring(0, 30).toLowerCase()}`,
+        title: m.title,
+        date: m.date,
+        time: m.time || '',
+        endTime: m.endTime || '',
+        organizer: m.organizer || '',
+        attendees: m.attendees || [],
+        partnerName: m.partnerName || '',
+        partnerId: m.partnerId || 'unknown',
+        hasTranscript: m.hasTranscript || false,
+      }));
+      const saved = await saveMeetingsToCosmos(toSave);
+      return JSON.stringify({ success: true, saved: saved.length, total: meetings.length });
+    }
+    case 'create_notes_from_transcript': {
+      const interaction = {
+        id: crypto.randomUUID(),
+        partnerId: args.partnerId || 'unknown',
+        label: 'PartnerInteraction',
+        Name: args.partnerName,
+        Date: args.meetingDate,
+        Type: 'Meeting',
+        Topic: args.meetingTitle,
+        Notes: args.summary,
+        FollowUps: (args.actionItems || []).map(a => ({
+          text: a.text,
+          assignee: a.assignee || '',
+          dueDate: a.dueDate || '',
+          status: 'open',
+        })),
+        Attendees: args.attendees || [],
+        User: 'agent-transcript',
+        Source: 'workiq-transcript',
+      };
+      const saved = await saveInteractionToCosmos(interaction);
+      return saved ? JSON.stringify({ success: true, id: interaction.id, message: `Meeting notes created for "${args.meetingTitle}"` }) : JSON.stringify({ error: 'Failed to save notes' });
+    }
+    case 'get_cached_meetings': {
+      if (args.partnerName) {
+        const results = await getMeetingsByPartner(args.partnerName);
+        return results !== null ? JSON.stringify(results, null, 2) : JSON.stringify({ error: 'Cosmos DB not connected' });
+      }
+      if (args.year && args.month) {
+        const results = await getMeetingsFromCosmos(args.year, args.month);
+        return results !== null ? JSON.stringify(results, null, 2) : JSON.stringify({ error: 'Cosmos DB not connected' });
+      }
+      return JSON.stringify({ error: 'Provide year+month or partnerName' });
+    }
     default:
       return JSON.stringify({ error: `Unknown tool: ${name}` });
   }
@@ -200,17 +354,19 @@ const SYSTEM_PROMPT = `You are a Meeting Insights Assistant helping a Microsoft 
 You have access to the following data sources:
 - **PMX CRM** (via search_partner, get_partner_projects): Search for partners and their active projects/engagements
 - **Cosmos DB** (via search_partners_cosmos, get_partner_interactions, list_all_partners): Your local partner database with interaction history, meeting notes, follow-ups
-- **Save Notes** (via save_meeting_note): Save new meeting notes and action items
+- **Microsoft 365** (via get_m365_context): Query Outlook calendar, meeting transcripts, emails, Teams messages, and shared documents. This is your most powerful tool for meeting data.
+- **Meeting Cache** (via get_cached_meetings, save_meetings_to_cache): Local cache of meetings from M365. Check cache first before querying M365.
+- **Save Notes** (via save_meeting_note, create_notes_from_transcript): Save meeting notes and action items to Cosmos DB
 
-When answering questions:
-1. Use tools proactively to look up data — don't guess
-2. When a user mentions a partner, search for them first to get their IDs
-3. For meeting prep, gather projects AND past interactions
-4. Present data in a clear, structured format with key highlights
-5. Track action items and follow-ups
-6. If Cosmos DB has richer partner data (offers, publishers), include that context
+Key workflows:
+1. **Loading meetings for calendar**: Query M365 for meetings in a time range, then save them to cache with save_meetings_to_cache. Always include structured data (date in YYYY-MM-DD, time, attendees, partner name).
+2. **Meeting prep**: Search partner in PMX + get Cosmos interactions + query M365 for recent meetings/emails/docs about the partner.
+3. **Transcript to notes**: Get transcript from M365, extract key points and action items, save with create_notes_from_transcript.
+4. **Check cache first**: Before querying M365, check get_cached_meetings to avoid redundant queries.
 
-Always be concise and actionable. Focus on what matters for the meeting.`;
+When returning meeting data, always format dates as YYYY-MM-DD so the calendar can parse them.
+When saving meetings to cache, always call save_meetings_to_cache with structured data after retrieving from M365.
+Be concise and actionable. Focus on what matters for the meeting.`;
 
 // Main agent function: runs the tool-calling loop
 export async function runAgent(messages, onChunk) {

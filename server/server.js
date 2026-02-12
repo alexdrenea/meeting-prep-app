@@ -1,8 +1,9 @@
 import express from 'express';
 import cors from 'cors';
 import { readFileSync } from 'fs';
-import { initCosmos, cosmosAvailable, getInteractionsFromCosmos, saveInteractionToCosmos, getPartnersFromCosmos, getCalendarInteractions } from './cosmos.js';
+import { initCosmos, cosmosAvailable, getInteractionsFromCosmos, saveInteractionToCosmos, getPartnersFromCosmos, getCalendarInteractions, getMeetingsFromCosmos } from './cosmos.js';
 import { runAgent, agentConfigured } from './agent.js';
+import { initWorkIQ, workiqAvailable } from './workiq.js';
 
 // Load .env
 try {
@@ -145,7 +146,7 @@ app.post('/api/chat', async (req, res) => {
 // ── Health ──
 
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', sources: { pmx: !!PMX_KEY, cosmos: cosmosAvailable, smp: false, agent: agentConfigured() } });
+  res.json({ status: 'ok', sources: { pmx: !!PMX_KEY, cosmos: cosmosAvailable, smp: false, agent: agentConfigured(), workiq: workiqAvailable() } });
 });
 
 // ── All interactions (for dashboard) ──
@@ -165,31 +166,40 @@ app.get('/api/interactions/calendar', async (req, res) => {
   const { year, month } = req.query;
   if (!year || !month) return res.status(400).json({ error: 'year and month required' });
 
-  // Try Cosmos first
-  const cosmosResults = await getCalendarInteractions(parseInt(year), parseInt(month));
-  if (cosmosResults !== null) {
-    return res.json(cosmosResults);
-  }
+  const y = parseInt(year), m = parseInt(month);
+  const results = { interactions: [], meetings: [] };
 
-  // Fallback to in-memory
-  const monthStr = `${year}-${String(month).padStart(2, '0')}`;
-  const filtered = [];
-  for (const [, interaction] of interactions) {
-    if (interaction.date && interaction.date.startsWith(monthStr)) {
-      filtered.push(interaction);
+  // Get interactions from Cosmos
+  const cosmosResults = await getCalendarInteractions(y, m);
+  if (cosmosResults !== null) {
+    results.interactions = cosmosResults;
+  } else {
+    // Fallback to in-memory
+    const monthStr = `${year}-${String(month).padStart(2, '0')}`;
+    for (const [, interaction] of interactions) {
+      if (interaction.date && interaction.date.startsWith(monthStr)) {
+        results.interactions.push(interaction);
+      }
     }
   }
-  filtered.sort((a, b) => new Date(a.date) - new Date(b.date));
-  res.json(filtered);
+
+  // Get cached meetings
+  const meetingResults = await getMeetingsFromCosmos(y, m);
+  if (meetingResults !== null) {
+    results.meetings = meetingResults;
+  }
+
+  res.json(results);
 });
 
 // ── Start ──
 
 async function start() {
   await initCosmos();
+  await initWorkIQ();
   app.listen(PORT, () => {
     console.log(`Meeting Insights API running on http://localhost:${PORT}`);
-    console.log(`PMX configured: ${!!PMX_KEY} | Cosmos: ${cosmosAvailable}`);
+    console.log(`PMX configured: ${!!PMX_KEY} | Cosmos: ${cosmosAvailable} | WorkIQ: ${workiqAvailable()}`);
   });
 }
 

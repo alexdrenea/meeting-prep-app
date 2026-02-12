@@ -20,6 +20,10 @@ const TOOL_LABELS: Record<string, string> = {
   search_partners_cosmos: '🔎 Searching partner database',
   save_meeting_note: '💾 Saving meeting note',
   list_all_partners: '📊 Loading partner portfolio',
+  get_m365_context: '📧 Querying Microsoft 365',
+  save_meetings_to_cache: '💾 Caching meetings',
+  create_notes_from_transcript: '📝 Creating notes from transcript',
+  get_cached_meetings: '📅 Loading cached meetings',
 };
 
 const SUGGESTIONS = [

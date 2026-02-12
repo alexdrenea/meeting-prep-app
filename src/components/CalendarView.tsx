@@ -138,21 +138,48 @@ export default function CalendarView() {
       const res = await fetch(`${API_BASE}/interactions/calendar?year=${year}&month=${month + 1}`);
       if (res.ok) {
         const data = await res.json();
-        const cosmosEvents: CalendarEvent[] = data.map((d: any) => ({
-          id: d.id,
-          title: d.topic || d.partnerName || 'Interaction',
-          date: d.date,
-          type: (d.type || 'meeting').toLowerCase(),
-          source: 'cosmos' as const,
-          partner: d.partnerName,
-          partnerId: d.partnerId,
-          notes: d.notes,
-          topic: d.topic,
-          followUps: d.actionItems,
-        }));
+        const calEvents: CalendarEvent[] = [];
+
+        // Parse interactions
+        const interactions = data.interactions || data;
+        if (Array.isArray(interactions)) {
+          for (const d of interactions) {
+            calEvents.push({
+              id: d.id,
+              title: d.topic || d.partnerName || 'Interaction',
+              date: d.date,
+              type: (d.type || 'meeting').toLowerCase() as any,
+              source: 'cosmos',
+              partner: d.partnerName,
+              partnerId: d.partnerId,
+              notes: d.notes,
+              topic: d.topic,
+              followUps: d.actionItems,
+            });
+          }
+        }
+
+        // Parse cached meetings
+        if (data.meetings && Array.isArray(data.meetings)) {
+          for (const m of data.meetings) {
+            calEvents.push({
+              id: m.id,
+              title: m.Title || 'Meeting',
+              date: m.Date,
+              time: m.Time,
+              endTime: m.EndTime,
+              type: 'meeting',
+              source: 'agent',
+              partner: m.PartnerName,
+              partnerId: m.partnerId,
+              attendees: m.Attendees,
+            });
+          }
+        }
+
         setEvents(prev => {
-          const nonCosmos = prev.filter(e => e.source !== 'cosmos');
-          return [...nonCosmos, ...cosmosEvents];
+          const agentOnly = prev.filter(e => e.source === 'agent' && !calEvents.find(c => c.id === e.id));
+          return [...calEvents, ...agentOnly];
         });
       }
     } catch {}
@@ -251,6 +278,9 @@ export default function CalendarView() {
 
     setStreaming(false);
     setTools([]);
+
+    // Reload calendar data in case agent saved new meetings
+    loadCosmosInteractions();
   }, [input, messages, streaming]);
 
   // ── Calendar rendering ──
@@ -288,14 +318,19 @@ export default function CalendarView() {
     get_partner_projects: '📋 Projects',
     get_partner_interactions: '💬 History',
     search_partners_cosmos: '🔎 Partners DB',
-    save_meeting_note: '💾 Saving',
+    save_meeting_note: '💾 Saving note',
     list_all_partners: '📊 Portfolio',
+    get_m365_context: '📧 Querying M365',
+    save_meetings_to_cache: '💾 Caching meetings',
+    create_notes_from_transcript: '📝 Creating notes',
+    get_cached_meetings: '📅 Loading cache',
   };
 
   const QUICK_PROMPTS = [
-    `Show my meetings for ${MONTH_NAMES[month]} ${year}`,
+    `Load my external meetings for ${MONTH_NAMES[month]} ${year} and save them to the calendar`,
     `What partner meetings did I have this week?`,
-    `List all interactions from the last 2 weeks`,
+    `Get transcript from my last meeting with OpenText and create notes`,
+    `Show my meetings with Avanade`,
   ];
 
   return (
