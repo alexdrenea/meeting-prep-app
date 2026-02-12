@@ -1,39 +1,45 @@
 // Cosmos DB integration for Meeting Insights
 // Falls back to in-memory storage if no connection string is configured
 
-const COSMOS_ENDPOINT = process.env.COSMOS_ENDPOINT || 'https://amp-tracker-ad-cosmos.documents.azure.com:443/';
-const COSMOS_KEY = process.env.COSMOS_KEY || '';
-const COSMOS_DATABASE = process.env.COSMOS_DATABASE || 'core';
-const COSMOS_CONTAINER = process.env.COSMOS_CONTAINER || 'meeting-insights';
-
 let cosmosClient = null;
 let cosmosContainer = null;
 let cosmosAvailable = false;
 
+// Read config lazily so .env has time to load
+function getCosmosConfig() {
+  return {
+    endpoint: process.env.COSMOS_ENDPOINT || 'https://amp-tracker-ad-cosmos.documents.azure.com:443/',
+    key: process.env.COSMOS_KEY || '',
+    database: process.env.COSMOS_DATABASE || 'core',
+    container: process.env.COSMOS_CONTAINER || 'meeting-insights',
+  };
+}
+
 async function initCosmos() {
-  if (!COSMOS_ENDPOINT) {
+  const { endpoint, key, database, container } = getCosmosConfig();
+  if (!endpoint) {
     console.log('Cosmos DB: No endpoint configured, using in-memory storage');
     return false;
   }
   try {
     const { CosmosClient } = await import('@azure/cosmos');
 
-    if (COSMOS_KEY) {
-      cosmosClient = new CosmosClient({ endpoint: COSMOS_ENDPOINT, key: COSMOS_KEY });
+    if (key) {
+      cosmosClient = new CosmosClient({ endpoint, key });
     } else {
       // DefaultAzureCredential (managed identity / az cli)
       const { DefaultAzureCredential } = await import('@azure/identity');
       const credential = new DefaultAzureCredential();
-      cosmosClient = new CosmosClient({ endpoint: COSMOS_ENDPOINT, aadCredentials: credential });
+      cosmosClient = new CosmosClient({ endpoint, aadCredentials: credential });
     }
 
-    const database = cosmosClient.database(COSMOS_DATABASE);
-    const container = database.container(COSMOS_CONTAINER);
+    const db = cosmosClient.database(database);
+    const cont = db.container(container);
     // Verify connectivity
-    await container.read();
-    cosmosContainer = container;
+    await cont.read();
+    cosmosContainer = cont;
     cosmosAvailable = true;
-    console.log(`Cosmos DB: Connected to ${COSMOS_DATABASE}/${COSMOS_CONTAINER}`);
+    console.log(`Cosmos DB: Connected to ${database}/${container}`);
     return true;
   } catch (err) {
     console.error('Cosmos DB: Connection failed, using in-memory storage.', err.message);
