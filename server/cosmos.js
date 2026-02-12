@@ -93,13 +93,21 @@ async function saveInteractionToCosmos(interaction) {
   }
 }
 
-// Get partners list from Cosmos
-async function getPartnersFromCosmos() {
+// Get partners list from Cosmos (optional name filter)
+async function getPartnersFromCosmos(nameFilter) {
   if (!cosmosAvailable) return null;
   try {
-    const query = {
-      query: 'SELECT * FROM c WHERE c.label = "Partner" ORDER BY c.LastInteraction DESC',
-    };
+    let query;
+    if (nameFilter) {
+      query = {
+        query: 'SELECT * FROM c WHERE c.label = "Partner" AND CONTAINS(LOWER(c.Name), LOWER(@name)) ORDER BY c.LastInteraction DESC',
+        parameters: [{ name: '@name', value: nameFilter }],
+      };
+    } else {
+      query = {
+        query: 'SELECT * FROM c WHERE c.label = "Partner" ORDER BY c.LastInteraction DESC',
+      };
+    }
     const { resources } = await cosmosContainer.items.query(query, { enableCrossPartitionQuery: true }).fetchAll();
     return resources;
   } catch (err) {

@@ -6,6 +6,38 @@
       "name": "Development server",
       "request": "launch",
       "type": "node-terminal"
+    },
+    {
+      "type": "node",
+      "request": "launch",
+      "name": "Debug API Server",
+      "skipFiles": [
+        "<node_internals>/**"
+      ],
+      "program": "${workspaceFolder}/server/server.js",
+      "cwd": "${workspaceFolder}/server",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Run All (Astro + API)",
+      "type": "node",
+      "request": "launch",
+      "preLaunchTask": "Run All Servers",
+      "serverReadyAction": {
+        "pattern": "Local.*http://localhost:([0-9]+)",
+        "uriFormat": "http://localhost:%s",
+        "action": "openExternally"
+      }
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Full Stack Debug",
+      "configurations": [
+        "Development server",
+        "Debug API Server"
+      ],
+      "stopAll": true
     }
   ]
 }

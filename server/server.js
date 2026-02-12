@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import { readFileSync } from 'fs';
 import { initCosmos, cosmosAvailable, getInteractionsFromCosmos, saveInteractionToCosmos, getPartnersFromCosmos } from './cosmos.js';
+import { runAgent, agentConfigured } from './agent.js';
 
 // Load .env
 try {
@@ -113,10 +114,38 @@ app.put('/api/interactions/:interactionId/actions/:actionId', (req, res) => {
   res.json(interaction.actionItems[actionIdx]);
 });
 
+// ── Chat Agent ──
+
+app.post('/api/chat', async (req, res) => {
+  if (!agentConfigured()) {
+    return res.status(503).json({ error: 'Azure OpenAI not configured' });
+  }
+
+  const { messages } = req.body;
+  if (!messages || !Array.isArray(messages)) {
+    return res.status(400).json({ error: 'messages array required' });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+
+  try {
+    await runAgent(messages, (chunk) => {
+      res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+    });
+    res.write(`data: ${JSON.stringify({ type: 'done' })}\n\n`);
+  } catch (err) {
+    console.error('Chat error:', err.message);
+    res.write(`data: ${JSON.stringify({ type: 'error', text: err.message })}\n\n`);
+  }
+  res.end();
+});
+
 // ── Health ──
 
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', sources: { pmx: !!PMX_KEY, cosmos: cosmosAvailable, smp: false } });
+  res.json({ status: 'ok', sources: { pmx: !!PMX_KEY, cosmos: cosmosAvailable, smp: false, agent: agentConfigured() } });
 });
 
 // ── All interactions (for dashboard) ──
