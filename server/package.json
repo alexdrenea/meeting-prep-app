@@ -7,6 +7,8 @@
     "dev": "node --watch server.js"
   },
   "dependencies": {
+    "@azure/cosmos": "^4.9.1",
+    "@azure/identity": "^4.13.0",
     "cors": "^2.8.5",
     "express": "^4.21.0"
   }
