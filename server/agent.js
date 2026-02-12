@@ -284,7 +284,17 @@ async function executeTool(name, args) {
       return JSON.stringify(summary, null, 2);
     }
     case 'get_m365_context': {
-      if (!workiqAvailable()) return JSON.stringify({ error: 'WorkIQ not connected. M365 data unavailable.' });
+      if (!workiqAvailable()) {
+        // Try lazy reconnect
+        const { initWorkIQ } = await import('./workiq.js');
+        await initWorkIQ();
+        if (!workiqAvailable()) {
+          return JSON.stringify({ 
+            error: 'WorkIQ (M365) not connected. This usually means the WorkIQ MCP server failed to start. Ensure @microsoft/workiq is installed (npm i -g @microsoft/workiq), EULA is accepted (workiq accept-eula), and you are signed into M365. Restart the server after fixing.',
+            hint: 'Run: npx -y @microsoft/workiq mcp — in a terminal to test the connection separately.'
+          });
+        }
+      }
       try {
         const result = await askWorkIQ(args.question);
         return result;
