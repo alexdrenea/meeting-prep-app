@@ -8,7 +8,7 @@ let cosmosAvailable = false;
 // Read config lazily so .env file has time to load
 function getCosmosConfig() {
   return {
-    endpoint: process.env.COSMOS_ENDPOINT || 'https://amp-tracker-ad-cosmos.documents.azure.com:443/',
+    endpoint: process.env.COSMOS_ENDPOINT || '',
     database: process.env.COSMOS_DATABASE || 'core',
     container: process.env.COSMOS_CONTAINER || 'meeting-insights',
   };

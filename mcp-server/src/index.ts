@@ -4,10 +4,10 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 
 // Config from environment
-const PMX_BASE = process.env.PMX_BASE_URL || "https://amp-tracker-ad-apim.azure-api.net/pmx";
+const PMX_BASE = process.env.PMX_BASE_URL || "";
 const PMX_KEY = process.env.PMX_SUBSCRIPTION_KEY || "";
 const SMP_COOKIE = process.env.SMP_AUTH_COOKIE || "";
-const SMP_BASE = "https://storemanagement.microsoft.com";
+const SMP_BASE = "";
 
 // ── PMX API Helper ──
 async function pmxFetch(path: string, params: Record<string, string> = {}) {

@@ -27,7 +27,7 @@ function getConfig() {
     endpoint: process.env.AZURE_OPENAI_ENDPOINT,
     deployment: process.env.AZURE_OPENAI_DEPLOYMENT || 'gpt-4o',
     apiVersion: process.env.AZURE_OPENAI_API_VERSION || '2025-01-01-preview',
-    pmxBase: process.env.PMX_BASE_URL || 'https://amp-tracker-ad-apim.azure-api.net/pmx',
+    pmxBase: process.env.PMX_BASE_URL || '',
     pmxKey: process.env.PMX_SUBSCRIPTION_KEY || '',
   };
 }

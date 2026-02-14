@@ -21,7 +21,7 @@ app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
 // Config
-const PMX_BASE = process.env.PMX_BASE_URL || 'https://amp-tracker-ad-apim.azure-api.net/pmx';
+const PMX_BASE = process.env.PMX_BASE_URL || '';
 const PMX_KEY = process.env.PMX_SUBSCRIPTION_KEY || '';
 
 // PMX API helper
